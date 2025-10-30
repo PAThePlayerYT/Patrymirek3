@@ -1,0 +1,135 @@
+name: CI/CD Pipeline
+
+on: 
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
+      - name: Install Backend Dependencies
+        run: npm install
+        working-directory: ./backend
+
+      - name: Run Backend Tests
+        run: npm test
+        working-directory: ./backend
+
+      - name: Install Frontend Dependencies
+        run: npm install
+        working-directory: ./frontend
+
+      - name: Run Frontend Tests
+        run: npm test
+        working-directory: ./frontend
+
+      - name: Build Frontend
+        run: npm run build
+        working-directory: ./frontend
+
+  e2e-tests:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
+      - name: Install Cypress Dependencies
+        run: npm install
+        working-directory: ./cypress-tests # Assuming a dedicated cypress-tests folder
+
+      - name: Start Docker Compose
+        run: docker-compose up -d
+        env:
+          DB_USER: ci_user
+          DB_PASSWORD: ci_password
+          DB_NAME: ci_db
+          JWT_SECRET: ci_jwt_secret
+        # Add a wait for services to be ready if necessary
+
+      - name: Run Cypress Tests
+        run: npm run cypress:run
+        working-directory: ./cypress-tests
+
+      - name: Stop Docker Compose
+        if: always()
+        run: docker-compose down
+
+  deploy-frontend:
+    needs: e2e-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+      - name: Pull Vercel Environment Information
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: ./frontend
+      - name: Build Project Artifacts
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: ./frontend
+      - name: Deploy Project to Vercel
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+        working-directory: ./frontend
+
+  deploy-backend:
+    needs: e2e-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Build Docker Image
+        run: docker build -t ${{ secrets.DOCKER_USERNAME }}/your-backend-repo:latest ./backend
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Push Docker Image
+        run: docker push ${{ secrets.DOCKER_USERNAME }}/your-backend-repo:latest
+
+      - name: Deploy to Render/Heroku (Example with Render API)
+        # This step is highly dependent on your chosen platform (Render, Heroku, etc.)
+        # For Render, you'd typically have a Render Blueprint or use their API to trigger a deploy
+        # For Heroku, you'd use the Heroku CLI to push to their git remote.
+        # This is a placeholder for demonstration.
+        run: |
+          echo "Triggering backend deployment on Render/Heroku..."
+          # Example for Render (requires Render API Key and Service ID)
+          # curl -X POST -H "Authorization: Bearer ${{ secrets.RENDER_API_KEY }}" \
+          # -H "Content-Type: application/json" \
+          # "https://api.render.com/v1/services/${{ secrets.RENDER_SERVICE_ID }}/deploys"
+
+          # Example for Heroku (requires Heroku CLI and API key)
+          # git remote add heroku https://git.heroku.com/your-heroku-app.git
+          # heroku container:login
+          # heroku container:push web -a your-heroku-app
+          # heroku container:release web -a your-heroku-app
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
